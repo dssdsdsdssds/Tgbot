@@ -1,0 +1,103 @@
+import asyncio
+import logging
+from datetime import datetime, timedelta
+from aiogram import Bot, Dispatcher
+from aiogram.types import Message
+import re
+
+# ================== НАСТРОЙКИ ==================
+API_TOKEN = '8857068463:AAGA0TLmaaqgPKtXUbDpUUHtrsw-AfKXcN8'          # ← Замени
+OWNER_ID =   '8672245333'       # ← ТВОЙ Telegram ID (узнай у @userinfobot)
+
+# ===============================================
+
+logging.basicConfig(level=logging.INFO)
+
+bot = Bot(token=API_TOKEN)
+dp = Dispatcher()
+
+warn_mode = {}      # chat_id: end_time
+spam_task = {}      # chat_id: task
+
+def parse_time(time_str: str) -> timedelta:
+    match = re.match(r'(\d+)(min|m|h)?', time_str.lower().replace(' ', ''))
+    if not match:
+        return None
+    value = int(match.group(1))
+    unit = match.group(2) or 'min'
+    if unit in ['min', 'm']:
+        return timedelta(minutes=value)
+    elif unit == 'h':
+        return timedelta(hours=value)
+    return timedelta(minutes=value)
+
+@dp.message(lambda m: m.text and m.text.lower().startswith('.load'))
+async def cmd_load(message: Message):
+    await message.answer("✅ Бот успешно загружен и работает.")
+
+@dp.message(lambda m: m.text and m.text.lower().startswith('.warn'))
+async def cmd_warn(message: Message):
+    if message.from_user.id != OWNER_ID:
+        return
+    args = message.text.split(maxsplit=1)
+    if len(args) < 2:
+        await message.answer("❌ Укажи время, например: .warn 15min")
+        return
+
+    duration = parse_time(args[1])
+    if not duration:
+        await message.answer("❌ Неверный формат. Пример: .warn 10min или .warn 1h")
+        return
+
+    chat_id = message.chat.id
+    end_time = datetime.now() + duration
+    warn_mode[chat_id] = end_time
+
+    await message.answer(f"⚠️ Режим предупреждения активирован на {args[1]}.\nСообщения собеседника удаляются, твои — остаются.")
+
+    await asyncio.sleep(duration.total_seconds())
+    if chat_id in warn_mode:
+        warn_mode.pop(chat_id, None)
+        try:
+            await bot.send_message(chat_id, "✅ Режим предупреждения завершён.")
+        except:
+            pass
+
+@dp.message(lambda m: m.text and m.text.lower().startswith('.spam'))
+async def cmd_spam(message: Message):
+    if message.from_user.id != OWNER_ID:
+        return
+
+    text = message.text[len('.spam'):].strip()
+    if not text:
+        await message.answer("❌ Формат: .spam Текст сообщения 5min")
+        return
+
+    parts = text.rsplit(maxsplit=1)
+    if len(parts) < 2:
+        await message.answer("❌ Укажи время в конце.")
+        return
+
+    spam_text = parts[0].strip()
+    time_str = parts[1].strip()
+    duration = parse_time(time_str)
+    if not duration:
+        await message.answer("❌ Неверный формат времени.")
+        return
+
+    chat_id = message.chat.id
+
+    if chat_id in spam_task and not spam_task[chat_id].done():
+        spam_task[chat_id].cancel()
+
+    async def spammer():
+        try:
+            end = datetime.now() + duration
+            while datetime.now() < end:
+                await bot.send_message(chat_id, spam_text)
+                await asyncio.sleep(1.5)
+        except:
+            pass
+        finally:
+            try:
+                await bot.send_message(chat_id, "✅ Сп
